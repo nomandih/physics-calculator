@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DSE Physics Calculator</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1f232c; --line:#2a2f3a;
+    --text:#e6e9ef; --muted:#9aa3b2; --accent:#6ea8fe; --good:#7ee2a8; --warn:#ffb86b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  header{padding:20px 24px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#161a22,#0f1115)}
+  h1{margin:0;font-size:20px;letter-spacing:.2px}
+  header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+  main{max-width:1100px;margin:0 auto;padding:18px}
+  .tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+  .tab{padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);cursor:pointer;font-size:13px}
+  .tab.active{background:var(--accent);color:#0b1020;border-color:var(--accent);font-weight:600}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{margin:0 0 4px;font-size:15px}
+  .card .sub{color:var(--muted);font-size:12px;margin-bottom:12px}
+  .row{display:grid;grid-template-columns:120px 1fr 84px;gap:8px;align-items:center;margin-bottom:8px}
+  .row label{font-size:13px;color:var(--muted)}
+  .row label b{color:var(--text);font-family:var(--mono);font-weight:600}
+  .row input{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0d1016;color:var(--text);font-family:var(--mono);font-size:13px}
+  .row input:focus{outline:none;border-color:var(--accent)}
+  .row select{padding:8px 6px;border-radius:8px;border:1px solid var(--line);background:#0d1016;color:var(--text);font-size:12px}
+  .actions{display:flex;gap:8px;margin-top:8px}
+  button.btn{padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;font-size:13px}
+  button.btn.primary{background:var(--accent);color:#0b1020;border-color:var(--accent);font-weight:600}
+  button.btn:hover{filter:brightness(1.1)}
+  .results{margin-top:14px;padding:12px;border:1px dashed var(--line);border-radius:10px;background:#0c0f15;min-height:60px}
+  .results .empty{color:var(--muted);font-size:13px}
+  .res{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed #232833}
+  .res:last-child{border-bottom:none}
+  .res .lhs{font-family:var(--mono);font-size:13px}
+  .res .lhs b{color:var(--good)}
+  .res .formula{color:var(--muted);font-size:12px;font-family:var(--mono)}
+  .note{font-size:12px;color:var(--warn);margin-top:8px}
+  footer{padding:16px 24px;color:var(--muted);font-size:12px;text-align:center}
+  .hint{font-size:12px;color:var(--muted);margin:4px 0 10px}
+  .pill{display:inline-block;padding:1px 6px;border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:11px;margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>DSE Physics Formula Calculator</h1>
+  <p>Enter what you know — leave the rest blank. The calculator solves every formula it can, shows the equation used, and converts units to SI.</p>
+</header>
+<main>
+  <div class="tabs" id="tabs"></div>
+  <div id="panels"></div>
+</main>
+<footer>Reference: HKDSE Physics formulae list. <span class="pill">g = 9.81 m s⁻²</span></footer>
+
+<script>
+"use strict";
+
+// ---------- unit conversion ----------
+// each variable has a base SI unit; UI may offer alternatives that get converted on input
+const UNITS = {
+  // length
+  length: { m:1, cm:0.01, km:1000, mm:0.001 },
+  // time
+  time: { s:1, ms:0.001, min:60, h:3600 },
+  // velocity
+  velocity: { "m/s":1, "km/h":1/3.6, "cm/s":0.01 },
+  // acceleration
+  accel: { "m/s²":1 },
+  // mass
+  mass: { kg:1, g:0.001, mg:1e-6, t:1000 },
+  // force
+  force: { N:1, kN:1000 },
+  // energy
+  energy: { J:1, kJ:1000, MJ:1e6, eV:1.602176634e-19 },
+  // power
+  power: { W:1, kW:1000, MW:1e6 },
+  // angle
+  angle: { rad:1, deg: Math.PI/180 },
+  // temperature (absolute kelvin only — for ΔT use K which equals °C)
+  tempK: { K:1, "°C":{ to:(c)=>c+273.15, from:(k)=>k-273.15 } },
+  tempD: { K:1, "°C":1 },
+  // pressure
+  pressure: { Pa:1, kPa:1000, atm:101325 },
+  // volume
+  volume: { "m³":1, L:0.001, mL:1e-6 },
+  // amount
+  mol: { mol:1 },
+  // charge
+  charge: { C:1, μC:1e-6, nC:1e-9, mC:1e-3 },
+  // current
+  current: { A:1, mA:1e-3 },
+  // voltage
+  voltage: { V:1, kV:1000, mV:1e-3 },
+  // resistance
+  resistance: { Ω:1, kΩ:1000, MΩ:1e6 },
+  // frequency
+  frequency: { Hz:1, kHz:1000, MHz:1e6, GHz:1e9 },
+  // wavelength
+  wavelength: { m:1, nm:1e-9, μm:1e-6, mm:1e-3, cm:1e-2 },
+  // dimensionless / ratios
+  none: { "":1 }
+};
+
+function toSI(value, unitGroup, unitKey){
+  const map = UNITS[unitGroup];
+  if(!map) return value;
+  const u = map[unitKey];
+  if(u == null) return value;
+  if(typeof u === "object" && u.to) return u.to(value);
+  return value * u;
+}
+
+// ---------- engine: solve all formulas ----------
+// formulas: array of { eq:string, vars:[ids], solve:{ id: knowns => number } }
+function solveAll(inputs, formulas){
+  const known = { ...inputs };
+  const derived = {}; // id -> { value, formulaText, eq }
+  let progress = true;
+  let guard = 0;
+  while(progress && guard++ < 50){
+    progress = false;
+    for(const f of formulas){
+      for(const target of Object.keys(f.solve)){
+        if(known[target] != null) continue;
+        const needs = f.vars.filter(v => v !== target);
+        if(needs.every(v => known[v] != null)){
+          let val;
+          try { val = f.solve[target](known); } catch(e){ continue; }
+          if(val == null || !isFinite(val)) continue;
+          known[target] = val;
+          derived[target] = { value: val, eq: f.eq, formulaText: f.show?.[target] || f.eq };
+          progress = true;
+        }
+      }
+    }
+  }
+  return { known, derived };
+}
+
+// ---------- formatting ----------
+function fmt(x){
+  if(x === 0) return "0";
+  const a = Math.abs(x);
+  if(a >= 1e4 || a < 1e-3) return x.toExponential(4).replace("e+","e").replace("e-0","e-").replace(/e(-?)0(\d)/,"e$1$2");
+  return Number(x.toPrecision(6)).toString();
+}
+
+// ---------- topic definitions ----------
+// each topic: { id, name, intro, vars:[{id,label,sym,group,defaultUnit,units?}], formulas:[...], extra?:string }
+const TOPICS = [
+  // 1. Rectilinear motion
+  {
+    id:"kin", name:"Rectilinear Motion",
+    intro:"Uniformly accelerated motion. Provide any 3 of u, v, a, t, s.",
+    vars:[
+      {id:"u", label:"initial velocity", sym:"u", group:"velocity", defaultUnit:"m/s"},
+      {id:"v", label:"final velocity",   sym:"v", group:"velocity", defaultUnit:"m/s"},
+      {id:"a", label:"acceleration",     sym:"a", group:"accel",    defaultUnit:"m/s²"},
+      {id:"t", label:"time",             sym:"t", group:"time",     defaultUnit:"s"},
+      {id:"s", label:"displacement",     sym:"s", group:"length",   defaultUnit:"m"},
+    ],
+    formulas:[
+      { eq:"v = u + at", vars:["v","u","a","t"],
+        solve:{ v:k=>k.u+k.a*k.t, u:k=>k.v-k.a*k.t, a:k=>(k.v-k.u)/k.t, t:k=>(k.v-k.u)/k.a },
+        show:{ v:"v = u + at", u:"u = v − a t", a:"a = (v − u) / t", t:"t = (v − u) / a" } },
+      { eq:"s = ut + ½at²", vars:["s","u","a","t"],
+        solve:{ s:k=>k.u*k.t+0.5*k.a*k.t*k.t, u:k=>(k.s-0.5*k.a*k.t*k.t)/k.t, a:k=>2*(k.s-k.u*k.t)/(k.t*k.t) },
+        show:{ s:"s = u t + ½ a t²", u:"u = (s − ½at²)/t", a:"a = 2(s − ut)/t²" } },
+      { eq:"v² = u² + 2as", vars:["v","u","a","s"],
+        solve:{ v:k=>{const x=k.u*k.u+2*k.a*k.s;return x<0?null:Math.sqrt(x)*Math.sign(k.u||1)||Math.sqrt(x);},
+                u:k=>{const x=k.v*k.v-2*k.a*k.s;return x<0?null:Math.sqrt(x);},
+                a:k=>(k.v*k.v-k.u*k.u)/(2*k.s),
+                s:k=>(k.v*k.v-k.u*k.u)/(2*k.a) },
+        show:{ v:"v = √(u² + 2as)", u:"u = √(v² − 2as)", a:"a = (v² − u²)/(2s)", s:"s = (v² − u²)/(2a)" } },
+      { eq:"s = ½(u + v)t", vars:["s","u","v","t"],
+        solve:{ s:k=>0.5*(k.u+k.v)*k.t, t:k=>2*k.s/(k.u+k.v) },
+        show:{ s:"s = ½(u + v) t", t:"t = 2s/(u + v)" } },
+    ]
+  },
+
+  // 2. Force, momentum, energy, power
+  {
+    id:"dyn", name:"Force / Energy / Power",
+    intro:"Newton's 2nd law, momentum, work, KE/PE, power.",
+    vars:[
+      {id:"m", label:"mass", sym:"m", group:"mass", defaultUnit:"kg"},
+      {id:"a", label:"acceleration", sym:"a", group:"accel", defaultUnit:"m/s²"},
+      {id:"F", label:"net force", sym:"F", group:"force", defaultUnit:"N"},
+      {id:"v", label:"velocity", sym:"v", group:"velocity", defaultUnit:"m/s"},
+      {id:"p", label:"momentum", sym:"p", group:"none", defaultUnit:""},
+      {id:"dp",label:"Δ momentum", sym:"Δp", group:"none", defaultUnit:""},
+      {id:"dt",label:"Δ time", sym:"Δt", group:"time", defaultUnit:"s"},
+      {id:"s", label:"distance moved", sym:"s", group:"length", defaultUnit:"m"},
+      {id:"W", label:"work done", sym:"W", group:"energy", defaultUnit:"J"},
+      {id:"h", label:"height", sym:"h", group:"length", defaultUnit:"m"},
+      {id:"Ek",label:"kinetic energy", sym:"Eₖ", group:"energy", defaultUnit:"J"},
+      {id:"Ep",label:"gravitational PE", sym:"Eₚ", group:"energy", defaultUnit:"J"},
+      {id:"P", label:"power", sym:"P", group:"power", defaultUnit:"W"},
+      {id:"t", label:"time", sym:"t", group:"time", defaultUnit:"s"},
+    ],
+    formulas:[
+      { eq:"F = ma", vars:["F","m","a"],
+        solve:{ F:k=>k.m*k.a, m:k=>k.F/k.a, a:k=>k.F/k.m },
+        show:{ F:"F = m a", m:"m = F / a", a:"a = F / m" } },
+      { eq:"p = mv", vars:["p","m","v"],
+        solve:{ p:k=>k.m*k.v, m:k=>k.p/k.v, v:k=>k.p/k.m },
+        show:{ p:"p = m v", m:"m = p / v", v:"v = p / m" } },
+      { eq:"F = Δp/Δt", vars:["F","dp","dt"],
+        solve:{ F:k=>k.dp/k.dt, dp:k=>k.F*k.dt, dt:k=>k.dp/k.F },
+        show:{ F:"F = Δp / Δt", dp:"Δp = F Δt", dt:"Δt = Δp / F" } },
+      { eq:"W = F s", vars:["W","F","s"],
+        solve:{ W:k=>k.F*k.s, F:k=>k.W/k.s, s:k=>k.W/k.F },
+        show:{ W:"W = F s", F:"F = W / s", s:"s = W / F" } },
+      { eq:"Eₖ = ½ m v²", vars:["Ek","m","v"],
+        solve:{ Ek:k=>0.5*k.m*k.v*k.v, m:k=>2*k.Ek/(k.v*k.v), v:k=>Math.sqrt(2*k.Ek/k.m) },
+        show:{ Ek:"Eₖ = ½ m v²", m:"m = 2 Eₖ / v²", v:"v = √(2 Eₖ / m)" } },
+      { eq:"Eₚ = m g h", vars:["Ep","m","h"],
+        solve:{ Ep:k=>k.m*9.81*k.h, m:k=>k.Ep/(9.81*k.h), h:k=>k.Ep/(9.81*k.m) },
+        show:{ Ep:"Eₚ = m g h  (g = 9.81)", m:"m = Eₚ / (g h)", h:"h = Eₚ / (m g)" } },
+      { eq:"P = W / t", vars:["P","W","t"],
+        solve:{ P:k=>k.W/k.t, W:k=>k.P*k.t, t:k=>k.W/k.P },
+        show:{ P:"P = W / t", W:"W = P t", t:"t = W / P" } },
+      { eq:"P = F v", vars:["P","F","v"],
+        solve:{ P:k=>k.F*k.v, F:k=>k.P/k.v, v:k=>k.P/k.F },
+        show:{ P:"P = F v", F:"F = P / v", v:"v = P / F" } },
+    ]
+  },
+
+  // 3. Circular motion
+  {
+    id:"circ", name:"Circular Motion",
+    intro:"Uniform circular motion: r, v, ω, T, f, a, F.",
+    vars:[
+      {id:"r", label:"radius", sym:"r", group:"length", defaultUnit:"m"},
+      {id:"v", label:"linear speed", sym:"v", group:"velocity", defaultUnit:"m/s"},
+      {id:"w", label:"angular speed", sym:"ω", group:"none", defaultUnit:""},
+      {id:"T", label:"period", sym:"T", group:"time", defaultUnit:"s"},
+      {id:"f", label:"frequency", sym:"f", group:"frequency", defaultUnit:"Hz"},
+      {id:"a", label:"centripetal acc.", sym:"a", group:"accel", defaultUnit:"m/s²"},
+      {id:"m", label:"mass", sym:"m", group:"mass", defaultUnit:"kg"},
+      {id:"F", label:"centripetal force", sym:"F", group:"force", defaultUnit:"N"},
+    ],
+    formulas:[
+      { eq:"v = r ω", vars:["v","r","w"], solve:{ v:k=>k.r*k.w, r:k=>k.v/k.w, w:k=>k.v/k.r },
+        show:{ v:"v = r ω", r:"r = v / ω", w:"ω = v / r" } },
+      { eq:"ω = 2π f", vars:["w","f"], solve:{ w:k=>2*Math.PI*k.f, f:k=>k.w/(2*Math.PI) },
+        show:{ w:"ω = 2π f", f:"f = ω / 2π" } },
+      { eq:"T = 1 / f", vars:["T","f"], solve:{ T:k=>1/k.f, f:k=>1/k.T },
+        show:{ T:"T = 1 / f", f:"f = 1 / T" } },
+      { eq:"a = v² / r", vars:["a","v","r"], solve:{ a:k=>k.v*k.v/k.r, v:k=>Math.sqrt(k.a*k.r), r:k=>k.v*k.v/k.a },
+        show:{ a:"a = v² / r", v:"v = √(a r)", r:"r = v² / a" } },
+      { eq:"a = ω² r", vars:["a","w","r"], solve:{ a:k=>k.w*k.w*k.r, w:k=>Math.sqrt(k.a/k.r), r:k=>k.a/(k.w*k.w) },
+        show:{ a:"a = ω² r", w:"ω = √(a / r)", r:"r = a / ω²" } },
+      { eq:"F = m a", vars:["F","m","a"], solve:{ F:k=>k.m*k.a, m:k=>k.F/k.a, a:k=>k.F/k.m },
+        show:{ F:"F = m a (centripetal)", m:"m = F / a", a:"a = F / m" } },
+    ]
+  },
+
+  // 4. Gravitation
+  {
+    id:"grav", name:"Gravitation",
+    intro:"Newton's law of gravitation and gravitational PE.",
+    vars:[
+      {id:"M", label:"large mass", sym:"M", group:"mass", defaultUnit:"kg"},
+      {id:"m", label:"small mass", sym:"m", group:"mass", defaultUnit:"kg"},
+      {id:"r", label:"separation", sym:"r", group:"length", defaultUnit:"m"},
+      {id:"F", label:"grav. force", sym:"F", group:"force", defaultUnit:"N"},
+      {id:"g", label:"local g", sym:"g", group:"accel", defaultUnit:"m/s²"},
+      {id:"U", label:"grav. PE", sym:"U", group:"energy", defaultUnit:"J"},
+    ],
+    formulas:[
+      { eq:"F = G M m / r²", vars:["F","M","m","r"],
+        solve:{
+          F:k=>6.67e-11*k.M*k.m/(k.r*k.r),
+          M:k=>k.F*k.r*k.r/(6.67e-11*k.m),
+          m:k=>k.F*k.r*k.r/(6.67e-11*k.M),
+          r:k=>Math.sqrt(6.67e-11*k.M*k.m/k.F),
+        },
+        show:{ F:"F = G M m / r²", M:"M = F r² / (G m)", m:"m = F r² / (G M)", r:"r = √(G M m / F)" } },
+      { eq:"g = G M / r²", vars:["g","M","r"],
+        solve:{ g:k=>6.67e-11*k.M/(k.r*k.r), M:k=>k.g*k.r*k.r/6.67e-11, r:k=>Math.sqrt(6.67e-11*k.M/k.g) },
+        show:{ g:"g = G M / r²", M:"M = g r² / G", r:"r = √(G M / g)" } },
+      { eq:"U = − G M m / r", vars:["U","M","m","r"],
+        solve:{ U:k=>-6.67e-11*k.M*k.m/k.r, r:k=>-6.67e-11*k.M*k.m/k.U, M:k=>-k.U*k.r/(6.67e-11*k.m), m:k=>-k.U*k.r/(6.67e-11*k.M) },
+        show:{ U:"U = − G M m / r", r:"r = − G M m / U", M:"M = − U r / (G m)", m:"m = − U r / (G M)" } },
+    ]
+  },
+
+  // 5. DC electricity
+  {
+    id:"dc", name:"DC Electricity",
+    intro:"Ohm's law and electrical power.",
+    vars:[
+      {id:"V", label:"voltage", sym:"V", group:"voltage", defaultUnit:"V"},
+      {id:"I", label:"current", sym:"I", group:"current", defaultUnit:"A"},
+      {id:"R", label:"resistance", sym:"R", group:"resistance", defaultUnit:"Ω"},
+      {id:"P", label:"power", sym:"P", group:"power", defaultUnit:"W"},
+      {id:"Q", label:"charge", sym:"Q", group:"charge", defaultUnit:"C"},
+      {id:"t", label:"time", sym:"t", group:"time", defaultUnit:"s"},
+    ],
+    formulas:[
+      { eq:"V = I R", vars:["V","I","R"], solve:{ V:k=>k.I*k.R, I:k=>k.V/k.R, R:k=>k.V/k.I },
+        show:{ V:"V = I R", I:"I = V / R", R:"R = V / I" } },
+      { eq:"P = V I", vars:["P","V","I"], solve:{ P:k=>k.V*k.I, V:k=>k.P/k.I, I:k=>k.P/k.V },
+        show:{ P:"P = V I", V:"V = P / I", I:"I = P / V" } },
+      { eq:"P = I² R", vars:["P","I","R"], solve:{ P:k=>k.I*k.I*k.R, I:k=>Math.sqrt(k.P/k.R), R:k=>k.P/(k.I*k.I) },
+        show:{ P:"P = I² R", I:"I = √(P / R)", R:"R = P / I²" } },
+      { eq:"P = V² / R", vars:["P","V","R"], solve:{ P:k=>k.V*k.V/k.R, V:k=>Math.sqrt(k.P*k.R), R:k=>k.V*k.V/k.P },
+        show:{ P:"P = V² / R", V:"V = √(P R)", R:"R = V² / P" } },
+      { eq:"Q = I t", vars:["Q","I","t"], solve:{ Q:k=>k.I*k.t, I:k=>k.Q/k.t, t:k=>k.Q/k.I },
+        show:{ Q:"Q = I t", I:"I = Q / t", t:"t = Q / I" } },
+    ]
+  },
+
+  // 6. Coulomb / E-field
+  {
+    id:"efield", name:"Electric Field",
+    intro:"Coulomb's law, point-charge field, parallel plates.",
+    vars:[
+      {id:"Q1", label:"charge 1", sym:"Q₁", group:"charge", defaultUnit:"C"},
+      {id:"Q2", label:"charge 2", sym:"Q₂", group:"charge", defaultUnit:"C"},
+      {id:"r",  label:"separation", sym:"r", group:"length", defaultUnit:"m"},
+      {id:"F",  label:"force", sym:"F", group:"force", defaultUnit:"N"},
+      {id:"Q",  label:"source charge", sym:"Q", group:"charge", defaultUnit:"C"},
+      {id:"E",  label:"field strength", sym:"E", group:"none", defaultUnit:""},
+      {id:"V",  label:"voltage (plates)", sym:"V", group:"voltage", defaultUnit:"V"},
+      {id:"d",  label:"plate gap", sym:"d", group:"length", defaultUnit:"m"},
+    ],
+    formulas:[
+      { eq:"F = Q₁Q₂ / (4πε₀ r²)", vars:["F","Q1","Q2","r"],
+        solve:{
+          F:k=>k.Q1*k.Q2/(4*Math.PI*8.854e-12*k.r*k.r),
+          Q1:k=>k.F*4*Math.PI*8.854e-12*k.r*k.r/k.Q2,
+          Q2:k=>k.F*4*Math.PI*8.854e-12*k.r*k.r/k.Q1,
+          r:k=>Math.sqrt(k.Q1*k.Q2/(4*Math.PI*8.854e-12*k.F)),
+        },
+        show:{ F:"F = Q₁Q₂ / (4πε₀ r²)", Q1:"Q₁ = 4πε₀ F r² / Q₂", Q2:"Q₂ = 4πε₀ F r² / Q₁", r:"r = √(Q₁Q₂ / (4πε₀ F))" } },
+      { eq:"E = Q / (4πε₀ r²)", vars:["E","Q","r"],
+        solve:{
+          E:k=>k.Q/(4*Math.PI*8.854e-12*k.r*k.r),
+          Q:k=>k.E*4*Math.PI*8.854e-12*k.r*k.r,
+          r:k=>Math.sqrt(k.Q/(4*Math.PI*8.854e-12*k.E)),
+        },
+        show:{ E:"E = Q / (4πε₀ r²)", Q:"Q = 4πε₀ E r²", r:"r = √(Q / (4πε₀ E))" } },
+      { eq:"E = V / d  (parallel plates)", vars:["E","V","d"],
+        solve:{ E:k=>k.V/k.d, V:k=>k.E*k.d, d:k=>k.V/k.E },
+        show:{ E:"E = V / d", V:"V = E d", d:"d = V / E" } },
+    ]
+  },
+
+  // 7. Heat
+  {
+    id:"heat", name:"Heat & Latent",
+    intro:"Heating/cooling with specific heat capacity, and change of state.",
+    vars:[
+      {id:"E",  label:"energy", sym:"E", group:"energy", defaultUnit:"J"},
+      {id:"m",  label:"mass", sym:"m", group:"mass", defaultUnit:"kg"},
+      {id:"c",  label:"sp. heat capacity", sym:"c", group:"none", defaultUnit:""},
+      {id:"dT", label:"ΔT", sym:"ΔT", group:"tempD", defaultUnit:"K"},
+      {id:"l",  label:"sp. latent heat", sym:"l", group:"none", defaultUnit:""},
+      {id:"dm", label:"Δm (state change)", sym:"Δm", group:"mass", defaultUnit:"kg"},
+    ],
+    formulas:[
+      { eq:"E = m c ΔT", vars:["E","m","c","dT"],
+        solve:{
+          E:k=>k.m*k.c*k.dT, m:k=>k.E/(k.c*k.dT), c:k=>k.E/(k.m*k.dT), dT:k=>k.E/(k.m*k.c)
+        },
+        show:{ E:"E = m c ΔT", m:"m = E / (c ΔT)", c:"c = E / (m ΔT)", dT:"ΔT = E / (m c)" } },
+      { eq:"E = l Δm", vars:["E","l","dm"],
+        solve:{ E:k=>k.l*k.dm, l:k=>k.E/k.dm, dm:k=>k.E/k.l },
+        show:{ E:"E = l Δm", l:"l = E / Δm", dm:"Δm = E / l" } },
+    ]
+  },
+
+  // 8. Ideal gas
+  {
+    id:"gas", name:"Ideal Gas",
+    intro:"Equation of state. Temperature must be in K.",
+    vars:[
+      {id:"p", label:"pressure", sym:"p", group:"pressure", defaultUnit:"Pa"},
+      {id:"V", label:"volume", sym:"V", group:"volume", defaultUnit:"m³"},
+      {id:"n", label:"moles", sym:"n", group:"mol", defaultUnit:"mol"},
+      {id:"T", label:"temperature", sym:"T", group:"tempK", defaultUnit:"K"},
+    ],
+    formulas:[
+      { eq:"p V = n R T", vars:["p","V","n","T"],
+        solve:{
+          p:k=>k.n*8.31*k.T/k.V,
+          V:k=>k.n*8.31*k.T/k.p,
+          n:k=>k.p*k.V/(8.31*k.T),
+          T:k=>k.p*k.V/(8.31*k.n),
+        },
+        show:{ p:"p = n R T / V", V:"V = n R T / p", n:"n = p V / (R T)", T:"T = p V / (n R)" } },
+    ]
+  },
+
+  // 9. Waves & double slit
+  {
+    id:"wave", name:"Waves",
+    intro:"Wave equation and Young's double slit.",
+    vars:[
+      {id:"v", label:"wave speed", sym:"v", group:"velocity", defaultUnit:"m/s"},
+      {id:"f", label:"frequency", sym:"f", group:"frequency", defaultUnit:"Hz"},
+      {id:"L", label:"wavelength", sym:"λ", group:"wavelength", defaultUnit:"m"},
+      {id:"T", label:"period", sym:"T", group:"time", defaultUnit:"s"},
+      {id:"dy",label:"fringe spacing Δy", sym:"Δy", group:"length", defaultUnit:"m"},
+      {id:"D", label:"slit-screen distance", sym:"D", group:"length", defaultUnit:"m"},
+      {id:"a", label:"slit separation", sym:"a", group:"length", defaultUnit:"m"},
+    ],
+    formulas:[
+      { eq:"v = f λ", vars:["v","f","L"], solve:{ v:k=>k.f*k.L, f:k=>k.v/k.L, L:k=>k.v/k.f },
+        show:{ v:"v = f λ", f:"f = v / λ", L:"λ = v / f" } },
+      { eq:"T = 1 / f", vars:["T","f"], solve:{ T:k=>1/k.f, f:k=>1/k.T },
+        show:{ T:"T = 1 / f", f:"f = 1 / T" } },
+      { eq:"Δy = λ D / a", vars:["dy","L","D","a"],
+        solve:{ dy:k=>k.L*k.D/k.a, L:k=>k.dy*k.a/k.D, D:k=>k.dy*k.a/k.L, a:k=>k.L*k.D/k.dy },
+        show:{ dy:"Δy = λ D / a", L:"λ = Δy a / D", D:"D = Δy a / λ", a:"a = λ D / Δy" } },
+    ]
+  },
+
+  // 10. Lens
+  {
+    id:"lens", name:"Thin Lens",
+    intro:"Sign convention: real distances positive.",
+    vars:[
+      {id:"u", label:"object distance", sym:"u", group:"length", defaultUnit:"m"},
+      {id:"v", label:"image distance",  sym:"v", group:"length", defaultUnit:"m"},
+      {id:"f", label:"focal length",    sym:"f", group:"length", defaultUnit:"m"},
+      {id:"P", label:"lens power", sym:"P", group:"none", defaultUnit:""},
+    ],
+    formulas:[
+      { eq:"1/u + 1/v = 1/f", vars:["u","v","f"],
+        solve:{
+          f:k=>1/(1/k.u+1/k.v),
+          u:k=>1/(1/k.f-1/k.v),
+          v:k=>1/(1/k.f-1/k.u),
+        },
+        show:{ f:"f = 1 / (1/u + 1/v)", u:"u = 1 / (1/f − 1/v)", v:"v = 1 / (1/f − 1/u)" } },
+      { eq:"P = 1 / f  (f in metres → P in dioptre)", vars:["P","f"],
+        solve:{ P:k=>1/k.f, f:k=>1/k.P },
+        show:{ P:"P = 1 / f", f:"f = 1 / P" } },
+    ]
+  },
+
+  // 11. Photoelectric & de Broglie
+  {
+    id:"atom", name:"Atomic / Photon",
+    intro:"E = h f, photoelectric eq., de Broglie wavelength.",
+    vars:[
+      {id:"f",  label:"photon frequency", sym:"f", group:"frequency", defaultUnit:"Hz"},
+      {id:"L",  label:"wavelength",       sym:"λ", group:"wavelength", defaultUnit:"m"},
+      {id:"E",  label:"photon energy",    sym:"E", group:"energy",    defaultUnit:"J"},
+      {id:"phi",label:"work function φ",  sym:"φ", group:"energy",    defaultUnit:"J"},
+      {id:"KE", label:"max KE of e⁻",     sym:"KEmax", group:"energy", defaultUnit:"J"},
+      {id:"m",  label:"particle mass",    sym:"m", group:"mass", defaultUnit:"kg"},
+      {id:"v",  label:"particle speed",   sym:"v", group:"velocity", defaultUnit:"m/s"},
+      {id:"p",  label:"momentum",         sym:"p", group:"none", defaultUnit:""},
+      {id:"Ld", label:"de Broglie λ",     sym:"λ_dB", group:"wavelength", defaultUnit:"m"},
+    ],
+    formulas:[
+      { eq:"E = h f", vars:["E","f"], solve:{ E:k=>6.63e-34*k.f, f:k=>k.E/6.63e-34 },
+        show:{ E:"E = h f", f:"f = E / h" } },
+      { eq:"c = f λ  (photon)", vars:["f","L"], solve:{ f:k=>3e8/k.L, L:k=>3e8/k.f },
+        show:{ f:"f = c / λ", L:"λ = c / f" } },
+      { eq:"KEmax = h f − φ", vars:["KE","f","phi"],
+        solve:{ KE:k=>6.63e-34*k.f-k.phi, f:k=>(k.KE+k.phi)/6.63e-34, phi:k=>6.63e-34*k.f-k.KE },
+        show:{ KE:"KEmax = h f − φ", f:"f = (KEmax + φ)/h", phi:"φ = h f − KEmax" } },
+      { eq:"p = m v", vars:["p","m","v"], solve:{ p:k=>k.m*k.v, m:k=>k.p/k.v, v:k=>k.p/k.m },
+        show:{ p:"p = m v", m:"m = p / v", v:"v = p / m" } },
+      { eq:"λ = h / p   (de Broglie)", vars:["Ld","p"],
+        solve:{ Ld:k=>6.63e-34/k.p, p:k=>6.63e-34/k.Ld },
+        show:{ Ld:"λ = h / p", p:"p = h / λ" } },
+    ]
+  },
+
+  // 12. Radioactivity
+  {
+    id:"rad", name:"Radioactivity",
+    intro:"Exponential decay, half-life, activity.",
+    vars:[
+      {id:"N0", label:"initial nuclei N₀", sym:"N₀", group:"none", defaultUnit:""},
+      {id:"N",  label:"remaining nuclei N",sym:"N",  group:"none", defaultUnit:""},
+      {id:"k",  label:"decay constant",    sym:"k",  group:"none", defaultUnit:""},
+      {id:"t",  label:"time elapsed",      sym:"t",  group:"time", defaultUnit:"s"},
+      {id:"th", label:"half-life",         sym:"t½", group:"time", defaultUnit:"s"},
+      {id:"A",  label:"activity",          sym:"A",  group:"none", defaultUnit:""},
+    ],
+    formulas:[
+      { eq:"N = N₀ e^(−k t)", vars:["N","N0","k","t"],
+        solve:{
+          N:k=>k.N0*Math.exp(-k.k*k.t),
+          N0:k=>k.N/Math.exp(-k.k*k.t),
+          k:k=>Math.log(k.N0/k.N)/k.t,
+          t:k=>Math.log(k.N0/k.N)/k.k,
+        },
+        show:{ N:"N = N₀ e^(−kt)", N0:"N₀ = N e^(kt)", k:"k = ln(N₀/N) / t", t:"t = ln(N₀/N) / k" } },
+      { eq:"t½ = ln 2 / k", vars:["th","k"],
+        solve:{ th:k=>Math.log(2)/k.k, k:k=>Math.log(2)/k.th },
+        show:{ th:"t½ = ln 2 / k", k:"k = ln 2 / t½" } },
+      { eq:"A = k N", vars:["A","k","N"],
+        solve:{ A:k=>k.k*k.N, k:k=>k.A/k.N, N:k=>k.A/k.k },
+        show:{ A:"A = k N", k:"k = A / N", N:"N = A / k" } },
+    ]
+  },
+];
+
+// ---------- UI build ----------
+const tabsEl = document.getElementById("tabs");
+const panelsEl = document.getElementById("panels");
+
+TOPICS.forEach((topic, i) => {
+  const tab = document.createElement("button");
+  tab.className = "tab" + (i === 0 ? " active" : "");
+  tab.textContent = topic.name;
+  tab.dataset.target = topic.id;
+  tab.onclick = () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.style.display = "none");
+    tab.classList.add("active");
+    document.getElementById("panel-"+topic.id).style.display = "";
+  };
+  tabsEl.appendChild(tab);
+
+  const panel = document.createElement("div");
+  panel.className = "panel";
+  panel.id = "panel-"+topic.id;
+  panel.style.display = i === 0 ? "" : "none";
+
+  panel.innerHTML = `
+    <div class="grid">
+      <div class="card">
+        <h2>${topic.name}</h2>
+        <div class="sub">${topic.intro}</div>
+        <div id="inputs-${topic.id}"></div>
+        <div class="actions">
+          <button class="btn primary" data-act="calc">Calculate</button>
+          <button class="btn" data-act="clear">Clear</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Results</h2>
+        <div class="sub">Derived values appear below with the formula used. Inputs you typed are shown in muted text.</div>
+        <div class="results" id="results-${topic.id}"><div class="empty">No results yet — fill in some values and press Calculate.</div></div>
+      </div>
+    </div>`;
+  panelsEl.appendChild(panel);
+
+  // build input rows
+  const wrap = panel.querySelector("#inputs-"+topic.id);
+  topic.vars.forEach(v => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const unitMap = UNITS[v.group] || {};
+    const unitKeys = Object.keys(unitMap);
+    const unitOpts = unitKeys.length > 1
+      ? `<select data-id="${v.id}" data-role="unit">${unitKeys.map(u=>`<option ${u===v.defaultUnit?"selected":""}>${u}</option>`).join("")}</select>`
+      : `<span style="color:var(--muted);font-size:12px;align-self:center">${v.defaultUnit||""}</span>`;
+    row.innerHTML = `
+      <label><b>${v.sym}</b><br><span style="font-size:11px">${v.label}</span></label>
+      <input type="text" data-id="${v.id}" data-role="value" placeholder="—" />
+      ${unitOpts}`;
+    wrap.appendChild(row);
+  });
+
+  // wire actions
+  panel.querySelector('[data-act="calc"]').onclick = () => runTopic(topic);
+  panel.querySelector('[data-act="clear"]').onclick = () => {
+    panel.querySelectorAll('input[data-role="value"]').forEach(i => i.value = "");
+    document.getElementById("results-"+topic.id).innerHTML = '<div class="empty">No results yet.</div>';
+  };
+  // Enter key triggers calc
+  panel.querySelectorAll('input').forEach(i => i.addEventListener("keydown", e => {
+    if(e.key === "Enter") runTopic(topic);
+  }));
+});
+
+function runTopic(topic){
+  const panel = document.getElementById("panel-"+topic.id);
+  const inputs = {};
+  const inputDisplay = {};
+  for(const v of topic.vars){
+    const valEl = panel.querySelector(`input[data-id="${v.id}"]`);
+    const unitEl = panel.querySelector(`select[data-id="${v.id}"]`);
+    const raw = (valEl.value || "").trim();
+    if(raw === "") continue;
+    const num = Number(raw);
+    if(!isFinite(num)) continue;
+    const unitKey = unitEl ? unitEl.value : v.defaultUnit;
+    const si = toSI(num, v.group, unitKey);
+    inputs[v.id] = si;
+    inputDisplay[v.id] = { raw: num, unit: unitKey, si };
+  }
+
+  const { known, derived } = solveAll(inputs, topic.formulas);
+
+  const out = document.getElementById("results-"+topic.id);
+  if(Object.keys(known).length === 0){
+    out.innerHTML = '<div class="empty">Enter at least one value first.</div>';
+    return;
+  }
+  let html = "";
+  // show given values first
+  for(const v of topic.vars){
+    if(inputs[v.id] != null && !derived[v.id]){
+      const d = inputDisplay[v.id];
+      html += `<div class="res"><div class="lhs" style="color:var(--muted)">${v.sym} = ${fmt(d.raw)} ${d.unit}</div><div class="formula">given</div></div>`;
+    }
+  }
+  // then derived
+  for(const v of topic.vars){
+    if(derived[v.id]){
+      const val = derived[v.id].value;
+      html += `<div class="res"><div class="lhs"><b>${v.sym} = ${fmt(val)}</b> ${v.defaultUnit||""}</div><div class="formula">${derived[v.id].formulaText}</div></div>`;
+    }
+  }
+  // unsolved
+  const unsolved = topic.vars.filter(v => known[v.id] == null);
+  if(unsolved.length){
+    html += `<div class="note">Could not derive: ${unsolved.map(v=>v.sym).join(", ")}. Provide more inputs.</div>`;
+  }
+  out.innerHTML = html || '<div class="empty">No outputs derived.</div>';
+}
+</script>
+</body>
+</html>
